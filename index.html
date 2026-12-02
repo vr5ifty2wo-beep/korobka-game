@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Летучая коробка</title>
-<script>window.__boot=0;window.__errs=[];addEventListener("error",function(e){__errs.push((e.message||"ошибка")+" @"+(e.lineno||"?"))});setTimeout(function(){if(window.__boot)return;var d=document.createElement("div");d.style.cssText="position:fixed;left:8px;right:8px;bottom:8px;z-index:99;background:#fff;color:#28160C;font:13px/1.35 system-ui,sans-serif;padding:10px;border:2px solid #28160C;border-radius:10px;word-break:break-word";d.textContent="Игра не запустилась (v3). "+(__errs.join(" | ")||"Скрипт не ответил")+" · "+navigator.userAgent.slice(0,120);document.body.appendChild(d)},6000)</script>
+<script>window.__boot=0;window.__errs=[];addEventListener("error",function(e){__errs.push((e.message||"ошибка")+" @"+(e.lineno||"?"))});setTimeout(function(){if(window.__boot)return;var d=document.createElement("div");d.style.cssText="position:fixed;left:8px;right:8px;bottom:8px;z-index:99;background:#fff;color:#28160C;font:13px/1.35 system-ui,sans-serif;padding:10px;border:2px solid #28160C;border-radius:10px;word-break:break-word";d.textContent="Игра не запустилась (v4). "+(__errs.join(" | ")||"Скрипт не ответил")+" · "+navigator.userAgent.slice(0,120);document.body.appendChild(d)},6000)</script>
 <script src="https://telegram.org/js/telegram-web-app.js?65"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700;900&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
@@ -138,7 +138,7 @@ button.sec{background:#fff;color:var(--ink);font-size:1.15em}
   </div>
 </div>
 <script>
-{
+(function(){
 const cv=document.getElementById('c'),ctx=cv.getContext('2d'),wrap=document.getElementById('wrap');
 const $=id=>document.getElementById(id);
 const INK='#28160C',OR='#FC5200',KR='#DEA668',KRL='#EEC086',KRD='#B27A42';
@@ -511,7 +511,7 @@ addEventListener('resize',resize);addEventListener('orientationchange',()=>setTi
 setInterval(()=>{const w=document.documentElement.clientWidth||innerWidth;if(w!==_lw||innerHeight!==_lh)resize()},400);
 resize();window.__boot=1;$('bestStart').textContent='Рекорд: '+best;
 {let st=false;const go=()=>{if(!st){st=true;requestAnimationFrame(frame)}};setTimeout(go,1200);try{document.fonts.load('900 20px Rubik').then(go,go)}catch(e){go()}}
-}
+})();
 </script>
 </body>
 </html>
