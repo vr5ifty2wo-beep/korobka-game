@@ -6,7 +6,7 @@
 <title>Летучая коробка</title>
 <script src="https://telegram.org/js/telegram-web-app.js?65"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700;900&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700;900&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
 /* VOICE: весёлая мобильная аркада бренда «Дядя Рома», комиксный контур как в «Упаковочном отряде»
    IDEA: склад — коробка-герой летит между штабелями грузов
@@ -142,8 +142,10 @@ const cv=document.getElementById('c'),ctx=cv.getContext('2d'),wrap=document.getE
 const $=id=>document.getElementById(id);
 const INK='#28160C',OR='#FC5200',KR='#DEA668',KRL='#EEC086',KRD='#B27A42';
 let W=360,H=640,FLOOR=572,S=1,DPR=1;
+let _lw=0,_lh=0;
 function resize(){
-  const iw=innerWidth,ih=innerHeight;
+  const iw=document.documentElement.clientWidth||innerWidth,ih=innerHeight;
+  if(iw<120||ih<120)return;_lw=iw;_lh=ih;
   if(iw/ih>0.9){H=640;S=ih/H;W=Math.max(360,Math.min(1100,Math.round(iw/S)));if(W*S>iw)S=iw/W}
   else{W=360;S=Math.min(iw/W,ih/600);H=Math.max(600,Math.min(800,Math.round(ih/S)));if(H*S>ih)S=ih/H}
   px=Math.round(Math.min(260,96+(W-360)*.25));
@@ -504,9 +506,10 @@ if(inTG){try{TGW.ready();TGW.expand();if(tgv('7.7'))TGW.disableVerticalSwipes();
   if(tgv('6.1')){const BB=TGW.BackButton;let shown=null;setInterval(()=>{const v=state!=='ready'||!$('shop').classList.contains('hide')||!$('board').classList.contains('hide');if(v!==shown){shown=v;v?BB.show():BB.hide()}},250);
     BB.onClick(()=>{if(!$('shop').classList.contains('hide'))$('shop').classList.add('hide');else if(!$('board').classList.contains('hide'))closeBoard();else if(state==='play'&&!paused)setPause(true);else goMenu()})}
 }catch(e){}}
-addEventListener('resize',resize);
+addEventListener('resize',resize);addEventListener('orientationchange',()=>setTimeout(resize,300));
+setInterval(()=>{const w=document.documentElement.clientWidth||innerWidth;if(w!==_lw||innerHeight!==_lh)resize()},400);
 resize();$('bestStart').textContent='Рекорд: '+best;
-(document.fonts&&document.fonts.load?document.fonts.load('900 20px Rubik').catch(()=>{}):Promise.resolve()).finally(()=>requestAnimationFrame(frame));
+{let st=false;const go=()=>{if(!st){st=true;requestAnimationFrame(frame)}};setTimeout(go,1200);try{document.fonts.load('900 20px Rubik').then(go,go)}catch(e){go()}}
 }
 </script>
 </body>
