@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Летучая коробка</title>
-<script>window.__boot=0;window.__errs=[];addEventListener("error",function(e){__errs.push((e.message||"ошибка")+" @"+(e.lineno||"?"))});setTimeout(function(){if(window.__boot)return;var d=document.createElement("div");d.style.cssText="position:fixed;left:8px;right:8px;bottom:8px;z-index:99;background:#fff;color:#28160C;font:13px/1.35 system-ui,sans-serif;padding:10px;border:2px solid #28160C;border-radius:10px;word-break:break-word";d.textContent="Игра не запустилась (v9). "+(__errs.join(" | ")||"Скрипт не ответил")+" · "+navigator.userAgent.slice(0,120);document.body.appendChild(d)},6000)</script>
+<script>window.__boot=0;window.__errs=[];addEventListener("error",function(e){__errs.push((e.message||"ошибка")+" @"+(e.lineno||"?"))});setTimeout(function(){if(window.__boot)return;var d=document.createElement("div");d.style.cssText="position:fixed;left:8px;right:8px;bottom:8px;z-index:99;background:#fff;color:#28160C;font:13px/1.35 system-ui,sans-serif;padding:10px;border:2px solid #28160C;border-radius:10px;word-break:break-word";d.textContent="Игра не запустилась (v10). "+(__errs.join(" | ")||"Скрипт не ответил")+" · "+navigator.userAgent.slice(0,120);document.body.appendChild(d)},6000)</script>
 <script src="https://telegram.org/js/telegram-web-app.js?65"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700;900&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
@@ -183,6 +183,8 @@ function noise(dur,vol=.25){
   if(muted)return;const a=ac();if(!a)return;const n=a.sampleRate*dur,b=a.createBuffer(1,n,a.sampleRate),d=b.getChannelData(0);
   for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*(1-i/n)**2;const s=a.createBufferSource(),g=a.createGain();g.gain.value=vol;s.buffer=b;s.connect(g).connect(a.destination);s.start()}
 const sfx={
+  life(){[523,659,784,1047,1319].forEach((f,i)=>beep(f,f,.12,'triangle',.08,i*.08))},
+  lifeLost(){beep(600,200,.3,'square',.06);beep(300,120,.35,'sawtooth',.04,.08)},
   lupa(){[1046,784,523].forEach((f,i)=>beep(f,f*.8,.1,'triangle',.07,i*.07))},
   lupaEnd(){[523,784,1046].forEach((f,i)=>beep(f,f*1.1,.08,'triangle',.06,i*.06))},
   boost(){beep(200,1200,.5,'sawtooth',.05);beep(400,1600,.4,'square',.03,.1)},
@@ -236,7 +238,7 @@ let obs=[],parts=[],pops=[];
 const PICK=[{k:'zip',n:'ЗИП-пакет'},{k:'tape',n:'Скотч'},{k:'stretch',n:'Стрейч'},{k:'label',n:'Этикетка'}];
 function speed(){return 150+Math.min(score,40)*1.6}
 function gapSize(){return Math.max(140,178-score*1.1)}
-function reset(keep){score=0;runBank=0;runPicks={};movieDone=false;mt=0;shieldOn=false;invul=0;boosting=false;boostLeft=0;lupaT=0;heroK=1;gapK=1;if(!keep)py=H*.45;vy=0;obs=[];parts=[];pops=[];deadT=0;flapT=9;
+function reset(keep){score=0;runBank=0;runPicks={};movieDone=false;mt=0;shieldOn=false;invul=0;boosting=false;boostLeft=0;lupaT=0;heroK=1;gapK=1;lives=1;lifeGiven=false;lifeFx=0;if(!keep)py=H*.45;vy=0;obs=[];parts=[];pops=[];deadT=0;flapT=9;
   const fx=Math.min(W+60,px+560);for(let i=0;i<3;i++)spawn(fx+i*215)}
 function spawn(x){
   const g=gapSize(),mn=110+g/2,mx=FLOOR-70-g/2;const gy=mn+Math.random()*(mx-mn);
@@ -573,6 +575,10 @@ function crash(fromFloor){
     if(fromFloor){py=FLOOR-15;vy=-520}else vy=Math.min(vy,-260);
     for(let i=0;i<16;i++){const a=Math.random()*7,v=120+Math.random()*220;parts.push({x:px+Math.cos(a)*24,y:py+Math.sin(a)*24,vx:Math.cos(a)*v,vy:Math.sin(a)*v,l:.6,m:.6,r:2.5+Math.random()*3,c:i%2?'#9BDcFF':'#FFFFFF',g:400})}
     pops.push({x:px,y:py-38,txt:'Щит спас!',l:1.1});return}
+  if(lives>1){lives--;invul=1.8;shake=.3;flash=.5;sfx.lifeLost();hap('heavy');
+    if(fromFloor){py=FLOOR-15;vy=-540}else vy=Math.min(vy,-280);
+    for(let i=0;i<14;i++){const a=Math.random()*7,v=120+Math.random()*200;parts.push({x:px,y:py,vx:Math.cos(a)*v,vy:Math.sin(a)*v,l:.6,m:.6,r:3,c:'#E8354A',g:400})}
+    pops.push({x:px,y:py-38,txt:'Минус жизнь!',l:1.1});return}
   die()}
 // ---------- boost ----------
 let boosting=false,boostLeft=0,boostT=0;
@@ -610,6 +616,14 @@ function drawLupaPick(x,y){ctx.save();ctx.translate(x,y);const p=Math.sin(t*6);
 function startLupa(){const was=lupaT>0;lupaT=LUPA_DUR;sfx.lupa();hap('medium');pops.push({x:px+16,y:py-34,txt:was?'Лупа: ещё 9 сек!':'Лупа!',l:1})}
 function updLupa(dt){if(lupaT>0){lupaT-=dt;if(lupaT<=0){lupaT=0;invul=Math.max(invul,.9);sfx.lupaEnd();pops.push({x:px+10,y:py-34,txt:'Лупа закончилась',l:1})}}
   const th=lupaT>0?LUPA_HERO:1,tg=lupaT>0?LUPA_GAP:1,k=Math.min(1,dt*5);heroK+=(th-heroK)*k;gapK+=(tg-gapK)*k}
+// ---------- extra life ----------
+const LIFE_AT=500;
+let lives=1,lifeGiven=false,lifeFx=0;
+function drawHeart(g,x,y,s,filled){g.save();g.translate(x,y);g.scale(s,s);g.lineJoin='round';g.beginPath();g.moveTo(0,6);g.bezierCurveTo(-12,-2,-9,-12,0,-6);g.bezierCurveTo(9,-12,12,-2,0,6);g.closePath();
+  g.fillStyle=filled?'#E8354A':'rgba(255,255,255,.55)';g.fill();g.lineWidth=2/s*1.2;g.strokeStyle=INK;g.stroke();
+  if(filled){g.fillStyle='rgba(255,255,255,.6)';g.beginPath();g.ellipse(-4.5,-5,2.2,1.4,-.6,0,7);g.fill()}g.restore()}
+function giveLife(){lifeGiven=true;lives=2;lifeFx=1.6;flash=.35;sfx.life();hap('ok');pops.push({x:W/2,y:H*.36,txt:'+1 жизнь!',l:1.6});
+  for(let i=0;i<18;i++){const a=Math.random()*7,v=100+Math.random()*200;parts.push({x:px,y:py,vx:Math.cos(a)*v,vy:Math.sin(a)*v,l:.8,m:.8,r:3+Math.random()*3,c:i%2?'#E8354A':'#FFD43B',g:300})}}
 // ---------- loop ----------
 let last=performance.now();
 function frame(now){
@@ -637,6 +651,8 @@ function frame(now){
     if(invul>0)invul=Math.max(0,invul-dt);
     updLupa(dt);
     if(py<14){py=14;if(vy<0)vy=0}
+    if(state==='play'&&!lifeGiven&&score>=LIFE_AT)giveLife();
+    if(lifeFx>0)lifeFx-=dt;
     if(state==='play'&&score>=MOVIE_AT&&!movieDone)startMovie();
   } else if(state==='movie'){mt+=dt;for(const o of obs)o.x-=(300+900*mt)*dt;obs=obs.filter(o=>o.x>-140);if(mt>=MOV_END)showWin()
   } else if(state==='dead'){
@@ -659,6 +675,8 @@ function frame(now){
   for(const p of pops){ctx.globalAlpha=Math.min(1,p.l*2);outlined(p.txt,p.x,p.y,17,'#FFD43B')}ctx.globalAlpha=1;
   if(state==='play'||state==='dead')outlined(score,W/2,82,56);
   if(boosting&&state==='play'){ctx.save();ctx.translate(W/2-84,124);drawRocket(ctx,.8);ctx.restore();outlined('Буст: ещё '+Math.max(0,boostLeft-1),W/2+12,124,17,'#FFD43B')}
+  if(lifeGiven&&(state==='play'||state==='dead')){const hs=1+(lifeFx>0?Math.max(0,Math.sin(lifeFx*9))*.35:0);for(let i=0;i<2;i++)drawHeart(ctx,W-50+i*24,82,(i<lives?hs:1)*1.05,i<lives)}
+  else if(state==='play'&&score>=LIFE_AT-50&&!lifeGiven){drawHeart(ctx,W-38,82,1,false);outlined((LIFE_AT-score)+'',W-38,104,12)}
   if(lupaT>0&&state==='play'){const ly=shieldOn?96:34;ctx.save();ctx.translate(30,ly);ctx.fillStyle='rgba(40,22,12,.25)';ctx.beginPath();ctx.arc(0,0,21,0,7);ctx.fill();ctx.strokeStyle='#C9B4FF';ctx.lineWidth=4;ctx.lineCap='round';ctx.beginPath();ctx.arc(0,0,21,-Math.PI/2,-Math.PI/2+Math.PI*2*lupaT/LUPA_DUR);ctx.stroke();drawLupa(ctx,.95);ctx.restore();outlined(Math.ceil(lupaT)+' сек',30,ly+30,13)}
   if(shieldOn&&state==='play'){ctx.save();ctx.translate(30,34);drawShieldShape(ctx,1.05+Math.sin(t*5)*.04);ctx.restore();outlined('Щит',30,62,13)}
   if(flash>0){ctx.fillStyle=`rgba(255,255,255,${flash*.7})`;ctx.fillRect(-20,-20,W+40,H+40)}
