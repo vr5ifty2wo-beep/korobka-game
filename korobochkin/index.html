@@ -439,53 +439,99 @@ function bowTie(c, x, y, col) {
   c.fillStyle = col; c.fill(); c.lineWidth = 4; c.strokeStyle = INK; c.stroke(); ell(c, 0, 0, 6, 7, col, 4); c.restore();
 }
 
-/* бегущий герой, вид со спины */
+/* позы: набор чисел, чтобы любую можно было плавно перевести в любую другую */
+const mixPose = (a, b, t) => { const o = {}; for (const k in b) o[k] = typeof b[k] === 'number' && typeof a[k] === 'number' ? lerp(a[k], b[k], t) : b[k]; return o; };
+function poseOf(p) {
+  const P = { base: -46, sq: 0, tilt: 0, dx: 0, flap: .3 }, sd = (n, s) => n + (s < 0 ? 'L' : 'R');
+  const leg = (s, x, y, so, sc, kx, ky) => { P[sd('fx', s)] = x; P[sd('fy', s)] = y; P[sd('so', s)] = so; P[sd('fs', s)] = sc; P[sd('kx', s)] = kx; P[sd('ky', s)] = ky; };
+  const arm = (s, x, y, ex, ey, rot, sc, open) => { P[sd('hx', s)] = x; P[sd('hy', s)] = y; P[sd('ex', s)] = ex; P[sd('ey', s)] = ey; P[sd('hr', s)] = rot; P[sd('hs', s)] = sc; P[sd('op', s)] = !!open; };
+  if (p.mode === 'run') {
+    const u0 = p.ph / TAU, w = 2 * TAU * (u0 - .2), beat = cos(TAU * (u0 - .2));    // beat: −1..1, на какой ноге стоим
+    P.base = -47 - 6.5 * (1 - cos(w)); P.sq = .34 * cos(w) - .04; P.dx = -4.5 * beat; P.tilt = -.05 * beat; P.flap = .3 + .3 * sin(w);
+    for (const s of [-1, 1]) {
+      const u = ((u0 + (s > 0 ? .5 : 0)) % 1 + 1) % 1; let fw, up = 0, so = 0;                    // fw: 1 — нога впереди, −1 — сзади
+      if (u < .4) fw = 1 - u / .2; else { const q = (u - .4) / .6; fw = -cos(PI * q); up = sin(PI * Math.pow(q, .8)); so = clamp(1.35 * sin(PI * min(1, q * 1.25)), 0, 1); }
+      leg(s, s * (17 + up * 3) + P.dx * .4, 3 - fw * 8 - up * 33, so, 1 - fw * .09, s * (25 + up * 9), -26 - up * 14 - fw * 5);
+      const A = -cos(TAU * (u - .24)) * -1, k = P.base;                                            // рука идёт навстречу ноге
+      arm(s, s * (75 + A * 9) + P.dx, k - 45 + A * 27, s * (87 + A * 3), k - 27 + A * 9, s * (.45 + A * .35), 1 + A * .1);
+    }
+  } else if (p.mode === 'jump') {
+    const v = clamp(p.vy / 13, -1, 1), U = max(0, v), D = max(0, -v), M = 1 - abs(v), ld = p.side || 1;
+    P.base = -48 + U * 3 - D * 4; P.sq = -.42 * U + .16 * M - .4 * D; P.tilt = ld * (.07 * U + .02 * M - .05 * D); P.flap = .12 * U + .5 * M + 1.05 * D;
+    for (const s of [-1, 1]) {
+      const L = s === ld, k = P.base, fl = sin(p.t * 22 + s) * 7 * D;
+      leg(s, s * (17 + 7 * M + 9 * D), L ? -40 * U - 32 * M + 3 * D : 17 * U - 22 * M - 7 * D, L ? .35 * U + .6 * M + .1 * D : .95 * U + .85 * M + .2 * D, L ? .92 : 1.05, s * (27 + 8 * M), L ? -46 : -24 - 10 * M);
+      arm(s, s * (72 * U + 98 * M + 86 * D), k - 108 * U - 66 * M - 108 * D + fl, s * (90 * U + 82 * M + 92 * D), k - 62 * U - 34 * M - 58 * D, s * (.25 * U + 1.25 * M + .5 * D), 1, true);
+    }
+  } else if (p.mode === 'tuck') {                          // присел: из этой позы уходит в кувырок и в неё же возвращается
+    P.base = -7; P.sq = .3; P.flap = .05;
+    for (const s of [-1, 1]) { leg(s, s * 25, 2, 0, 1, s * 30, -14); arm(s, s * 60, -40, s * 74, -36, s * -.4, 1); }
+  } else {
+    const ride = p.mode === 'ride'; P.flap = ride ? .4 : .6;
+    for (const s of [-1, 1]) {
+      const k = P.base; if (ride) { leg(s, s * 32, 0, 0, 1, s * 32, -24); arm(s, s * 96, k - 52 + sin(p.t * 7 + s) * 10 - s * (p.lean || 0) * 22, s * 76, k - 40, s * 1.2, 1, true); }
+      else { leg(s, s * 18, 6 + sin(p.t * 14 + s) * 7, .9, 1, s * 36, -22); arm(s, s * 92, k - 74 + sin(p.t * 9 + s) * 10, s * 74, k - 30, s * .9, 1, true); }
+    }
+  }
+  return P;
+}
+/* бегущий герой, вид со спины. p.mem — память поз: при смене движения старая поза плавно перетекает в новую */
 function drawRunner(c, id, p) {
-  const H = HEROES.find(h => h.id === id);
+  const H = HEROES.find(h => h.id === id), m = p.mem;
   c.save(); c.lineJoin = 'round'; c.lineCap = 'round'; c.rotate((p.lean || 0) * .22);
-  if (p.mode === 'roll') return tumble(c, id, p);
+  if (p.mode === 'roll') { if (m) { m.mode = 'roll'; m.last = m.from = poseOf({ mode: 'tuck' }); m.t0 = p.now; } return tumble(c, id, p); }
   if (p.spring) c.translate(0, -20);
-  const ride = p.mode === 'ride', run = p.mode === 'run', air = p.mode === 'jump', fly = p.mode === 'fly';
-  const bob = run ? abs(sin(p.ph)) * 9 : 0, sq = p.sq || 0;
-  const base = -46 - bob;
-  // ноги
-  for (const s of [-1, 1]) {
-    const f = p.ph + (s > 0 ? PI : 0);
-    let fx = s * 20, fy = 0, so = 0;
-    if (run) { const u = sin(f); fy = -max(0, u) * 36; so = max(0, u); fx = s * (19 + cos(f) * 3); }
-    else if (air) { fy = -18 - (s > 0 ? 14 : 0) + p.vy * -.6; so = .7; fx = s * 25; }
-    else if (fly) { fy = 6 + sin(p.t * 14 + s) * 7; so = .9; fx = s * 18; }
-    if (ride) fx = s * 32;
-    hose(c, s * 18, base + 4, s * (30 + so * 10), (base + fy) / 2, fx, fy - 32, 11);
+  let P = poseOf(p);
+  if (m) {
+    if (m.mode !== p.mode) { m.from = m.last; m.t0 = p.now; m.dur = p.mode === 'tuck' ? .05 : m.mode === 'roll' || m.mode === 'tuck' ? .13 : p.mode === 'jump' ? .08 : .11; m.mode = p.mode; }
+    if (m.from) { const u = clamp((p.now - m.t0) / m.dur, 0, 1); if (u < 1) P = mixPose(m.from, P, u * u * (3 - 2 * u)); else m.from = null; } m.last = P;
+  }
+  const base = P.base, sq = P.sq + (p.sq || 0), air = p.mode === 'jump' || p.mode === 'fly';
+  // ноги: та, что впереди, рисуется первой
+  for (const s of P.fsL < P.fsR ? [-1, 1] : [1, -1]) {
+    const q = s < 0 ? 'L' : 'R', fx = P['fx' + q], fy = P['fy' + q], so = P['so' + q], z = P['fs' + q];
+    hose(c, s * 18 + P.dx, base + 4, P['kx' + q], P['ky' + q] + (base + 46) * .5, fx, fy - 32 * z, 11);
     if (p.spring) for (const [w, col] of [[8, INK], [3.5, '#dfe7e4']]) line(c, [fx - 9, fy + 1, fx + 10, fy + 5, fx - 10, fy + 9, fx + 10, fy + 13, fx - 10, fy + 17, fx + 9, fy + 20], w, col);
-    bootBack(c, fx, fy, so, H.boot);
+    c.save(); c.translate(fx, fy); c.scale(z, z); bootBack(c, 0, 0, so, H.boot); c.restore();
   }
   // руки позади корпуса
-  const arm = (s) => {
-    const f = p.ph + (s > 0 ? 0 : PI); let hx, hy, ex, ey, rot, open = false;
-    if (run) { hx = s * (74 + cos(f) * 6); hy = base - 44 - sin(f) * 30; ex = s * 84; ey = base - 24; rot = s * .5 - sin(f) * .3; }
-    else if (fly) { hx = s * 92; hy = base - 74 + sin(p.t * 9 + s) * 10; ex = s * 74; ey = base - 30; rot = s * .9; open = true; }
-    else if (ride) { hx = s * 96; hy = base - 52 + sin(p.t * 7 + s) * 10 - s * (p.lean || 0) * 22; ex = s * 76; ey = base - 40; rot = s * 1.2; open = true; }
-    else { hx = s * 80; hy = base - 104 - sin(p.t * 18 + s) * 8; ex = s * 88; ey = base - 58; rot = s * .4; open = true; }
+  for (const s of [-1, 1]) {
+    const q = s < 0 ? 'L' : 'R'; let hx = P['hx' + q], hy = P['hy' + q], ex = P['ex' + q], ey = P['ey' + q], rot = P['hr' + q], open = P['op' + q];
     if (p.throw && s > 0) { hx = 48; hy = base - 134; ex = 86; ey = base - 90; rot = 0; open = true; }
-    hose(c, s * 44, base - 54, ex, ey, hx, hy, 10); glove(c, hx, hy, rot, s < 0 ? 1 : 1, open);
-  };
-  arm(-1); arm(1);
-  c.save(); c.translate(0, base); c.scale(1 + sq * .12, 1 - sq * .14); c.rotate(run ? sin(p.ph) * .06 : 0);
-  if (id === 'box') { // хвостик скотча
-    c.beginPath(); c.moveTo(-4, -6); const k = p.t * 12; c.bezierCurveTo(-10 + sin(k) * 14, 18, 8 + sin(k + 1) * 20, 26, -2 + sin(k + 2) * 26, 52 - (air ? 50 : 0)); c.lineWidth = 17; c.strokeStyle = INK; c.lineCap = 'butt'; c.stroke(); c.lineWidth = 10; c.strokeStyle = '#f3dc98'; c.stroke(); c.lineCap = 'round';
+    hose(c, s * 44 + P.dx, base - 54, ex, ey, hx, hy, 10); glove(c, hx, hy, rot, P['hs' + q], open);
   }
-  BODY[id](c, false, { flap: air ? .95 : fly ? .6 : .22 + abs(sin(p.ph)) * .38, sq }); putHat(c, id, p.t);
+  c.save(); c.translate(P.dx, base); c.rotate(P.tilt); c.scale(1 + sq * .13, 1 - sq * .15);
+  if (id === 'box') { // хвостик скотча
+    c.beginPath(); c.moveTo(-4, -6); const sh = clamp(-base / 46, .1, 1.15), k = p.t * 12, up = air ? clamp(-p.vy * 4, -30, 60) : 0; c.bezierCurveTo(-10 + sin(k) * 10, (18 - up * .3) * sh, 6 + sin(k + 1) * 14, (24 - up * .6) * sh, -2 + sin(k + 2) * 18, (44 - up) * sh); c.lineWidth = 17; c.strokeStyle = INK; c.lineCap = 'butt'; c.stroke(); c.lineWidth = 10; c.strokeStyle = '#f3dc98'; c.stroke(); c.lineCap = 'round';
+  }
+  BODY[id](c, false, { flap: max(0, P.flap), sq }); putHat(c, id, p.t);
   c.restore(); c.restore();
 }
+/* кувырок вперёд: настоящая коробка с четырьмя сторонами — спина, дно с подошвами, лицо вверх ногами, крышка */
+const TW = { env: 54, tube: 41, bub: 50, bag: 50, can: 47, frost: 52 }, TS = { tube: 102, milk: 90 };
 function tumble(c, id, p) {
-  const [a, b] = COLS[id], q = (p.roll * TAU * 1.5) % (PI / 2), k = Math.floor(p.roll * TAU * 1.5 / (PI / 2)) % 2;
-  const h1 = cos(q) * 84, h2 = sin(q) * 84, w = 50, top = -(h1 + h2) - 4;
-  ell(c, 0, 0, 62, 10, 'rgba(30,15,8,.3)', 0);
-  poly(c, [-w, top, w, top, w, top + h2, -w, top + h2], k ? a : b, 5); poly(c, [-w, top + h2, w, top + h2, w, top + h1 + h2, -w, top + h1 + h2], k ? b : a, 5);
-  c.fillStyle = 'rgba(255,240,190,.75)'; c.fillRect(-10, top + 3, 20, h1 + h2 - 6);
-  if (h1 > 30) txt(c, TUMB[id] || 'ВЕРХ', 0, top + h2 + h1 / 2, 20, 'Podkova, Georgia', '#b52c20', 5, '#fff1d0');
-  for (const s of [-1, 1]) { glove(c, s * (w + 8), top + (h1 + h2) * .5 + sin(p.roll * 20) * 18, s * 1.2, .85); c.save(); c.globalAlpha = .7; line(c, [s * 70, top + 10, s * 84, top + 34, s * 78, top + 60], 4); c.restore(); }
+  const H = HEROES.find(h => h.id === id), [A, B] = COLS[id], w = TW[id] || 47, S = TS[id] || 90, a = p.rot, e = abs(sin(a)) + abs(cos(a));
+  const yc = -S / 2 * (1 + (e - 1) * .8) - (p.hop || 0), sq = p.sq || 0;
+  c.translate(0, 0); c.scale(1 + sq * .13, 1 - sq * .15);
+  for (const s of [-1, 1]) {                                // шлейф вращения по бокам
+    c.save(); c.globalAlpha *= .55 * sin(clamp(a % TAU / TAU, 0, 1) * PI); c.beginPath(); c.ellipse(s * (w + 24), yc, 9, 40, 0, s > 0 ? -1.2 : PI + 1.2, s > 0 ? 1.2 : PI - 1.2, s < 0); c.lineWidth = 5; c.strokeStyle = '#fff1d0'; c.stroke(); c.restore();
+  }
+  const F = [0, 1, 2, 3].map(i => ({ i, f: a - i * PI / 2 })).filter(o => cos(o.f) > .02).sort((x, y) => cos(x.f) - cos(y.f));
+  for (const { i, f } of F) {
+    const k = cos(f), y = yc - S / 2 * sin(f); c.save(); c.translate(0, y);
+    if (i === 0 || i === 2) {
+      if (i === 2) c.rotate(PI); c.scale(1, k); { const e = i === 2 ? w + 9 : w + 9 + 34 * clamp(k * 1.6 - .5, 0, 1); c.beginPath(); c.rect(-e, i === 2 ? -S / 2 - 7 : -S / 2 - 90, e * 2, i === 2 ? S + 14 : S + 104); c.clip(); }
+      c.translate(0, S / 2); if (S > 92) c.scale(1, S / 106); BODY[id](c, i === 2, { flap: 0, sq: 0 }); if (i === 2) { faceFront(c, id, p.t, 'ok'); } else putHat(c, id, p.t);
+    } else {
+      const h = S * k; rr(c, -w, -h / 2, w * 2, h, min(8, h / 3), i === 1 ? B : A, 5); c.save(); c.beginPath(); c.rect(-w, -h / 2, w * 2, h); c.clip(); c.scale(1, k);
+      c.fillStyle = 'rgba(60,30,10,.16)'; c.fillRect(w * .5, -S / 2, w, S); c.fillStyle = 'rgba(255,240,190,.6)'; c.fillRect(-10, -S / 2, 20, S);
+      if (i === 3) txt(c, TUMB[id] || 'ВЕРХ', 0, 0, 19, 'Podkova, Georgia', '#b52c20', 5, '#fff1d0'); c.restore();
+      if (i === 1) for (const s of [-1, 1]) { c.save(); c.scale(1, max(.35, k)); c.translate(s * 23, 0); c.rotate(s * .1); c.beginPath(); c.moveTo(-9, 26); c.bezierCurveTo(-17, 10, -9, 4, -16, -10); c.bezierCurveTo(-20, -32, 20, -32, 16, -10); c.bezierCurveTo(9, 4, 17, 10, 9, 26); c.quadraticCurveTo(0, 33, -9, 26); c.closePath(); c.fillStyle = '#fff1d0'; c.fill(); c.lineWidth = 9; c.strokeStyle = INK; c.stroke(); c.lineWidth = 4; c.strokeStyle = H.boot; c.stroke();
+        for (const yy of [-19, -12, -5, 14, 20]) line(c, [-8, yy, 8, yy], 3, '#c9a56c'); c.restore(); }
+    }
+    c.restore();
+  }
+  for (const s of [-1, 1]) glove(c, s * (w + 9), yc - sin(a + .5) * 20, s * (-.5 + sin(a) * .5), .9);   // обхватил себя руками
   c.restore();
 }
 /* герой лицом к зрителю: меню и карточки */
@@ -1123,7 +1169,7 @@ const G = { mode: 'menu', t: 0 };
 const pick = a => a[Math.floor(Math.random() * a.length)], R = (a = 1, b = 0) => b + Math.random() * (a - b);
 function reset(ny = !!G.ny) {
   const h = HEROES[sel];
-  Object.assign(G, { mode: 'run', hero: h, z: 0, dist: 0, speed: 16, lane: 0, x: 0, y: 0, vy: 0, air: false, roll: 0, ph: 0, lean: 0, sq: 0, hp: h.hp, maxhp: h.hp, inv: 0, coins: 0, slow: 0, chase: 1, chaseT: 2.6, bark: 0, thr: 0,
+  Object.assign(G, { mode: 'run', hero: h, z: 0, dist: 0, speed: 16, lane: 0, x: 0, y: 0, vy: 0, air: false, roll: 0, ph: 0, lean: 0, sq: 0, sqv: 0, vx: 0, rot: 0, rotTo: 0, tuck: 0, side: 1, want2: 0, pose: {}, hp: h.hp, maxhp: h.hp, inv: 0, coins: 0, slow: 0, chase: 1, chaseT: 2.6, bark: 0, thr: 0,
     obs: [], coinsA: [], parts: [], pops: [], tele: [], shots: [], fx: {}, nextZ: 46, boss: null, bossN: 0, bossAt: 650, from: 0, calm: false, iris: 1.2, irisDir: 1, shake: 0, world: 0, killer: null, flyRow: 0, hitstop: 0, kills: 0, dead: 0, fxm: {}, dj: false, rollD: .62, big: 1, hov: 0, word: 0, letZ: 90, dive: false, want: 0 });
   if (h.perk === 'arm') fxOn('shield', Infinity);
   Object.assign(G, { ny, seen: 0, clean: 0, evZ: 330, night: 0, rush: 0, lastP: '', saved: false, evK: '' }); V.ny = ny; V.w = G.world = ny ? 3 : 0; V.curve = 0; V.lift0 = 0; document.body.classList.toggle('ny', ny); st.runs++; hud(true); show('hud'); Snd.song(ny ? 'ny' : 'run'); say(ny ? 'С Новым годом!' : 'Поехали!', HEROES[sel].name, 1.7); Snd.play('bell');
@@ -1199,14 +1245,16 @@ const solidAt = (l, z) => { let h = 0; for (const o of G.obs) if (o.t === 'wagon
 /* ---------- действия ---------- */
 const act = {
   left: () => shift(-1), right: () => shift(1),
-  up() { if (G.mode !== 'run' || G.dead) return; if (!G.air && !G.fx.rocket) { G.vy = G.hero.vy * (G.fx.spring ? 1.34 : 1); G.air = true; G.roll = 0; G.sq = -1; st.jumps++; Snd.play(G.fx.spring ? 'spring' : 'jump'); dust(4); }
-    else if (G.hero.perk === 'dj' && !G.dj && !G.fx.rocket) { G.dj = true; G.dive = false; G.roll = 0; G.vy = G.hero.vy * .95; G.sq = -1; Snd.play('jump'); dust(7); } else G.want = .16; },
-  down() { if (G.mode !== 'run' || G.dead || G.fx.rocket) return; if (G.air) { G.vy = -24; G.dive = true; } G.roll = G.rollD = G.hero.perk === 'ram' ? .85 : .62; st.rolls++; Snd.play('roll'); },
+  up() { if (G.mode !== 'run' || G.dead) return; if (!G.air && !G.fx.rocket) { G.vy = G.hero.vy * (G.fx.spring ? 1.34 : 1); G.air = true; G.roll = 0; G.dive = false; G.side = -G.side; G.sq = -.55; G.sqv = -9; st.jumps++; Snd.play(G.fx.spring ? 'spring' : 'jump'); dust(4); }
+    else if (G.hero.perk === 'dj' && !G.dj && !G.fx.rocket) { G.dj = true; G.dive = false; G.roll = 0; G.vy = G.hero.vy * .95; G.side = -G.side; G.sq = -.55; G.sqv = -9; Snd.play('jump'); dust(7); } else G.want = .16; },
+  down() { if (G.mode !== 'run' || G.dead || G.fx.rocket) return; if (G.air) { G.vy = min(G.vy, -17); G.dive = true; } else dust(3); tumbleGo(G.hero.perk === 'ram' ? .85 : .62); st.rolls++; Snd.play('roll'); },
 };
+// кувырок: целое число оборотов, всегда заканчивается на ногах; повторный начинается с того места, где застал прошлый
+function tumbleGo(d) { G.roll = G.rollD = d; const r = G.rot % TAU; G.rot = r; G.rotTo = TAU * (d > .7 ? 2 : 1) + (r > 3.6 ? TAU : 0); }
 function shift(s) {
   if (G.mode !== 'run' || G.dead) return; const n = G.lane + s; if (n < -1 || n > 1) { G.lean = s * .7; return; }
-  const zP = G.z + PD; if (!G.fx.rocket && G.y < WH - .45 && solidAt(n, zP) > G.y + .5 && !(G.fx.giant && crush(n))) { G.lean = s * 1.4; G.x += s * .5; if (G.inv <= 0) stumble(s); return; }
-  G.lane = n; G.lean = s; Snd.play('lane');
+  const zP = G.z + PD; if (!G.fx.rocket && G.y < WH - .45 && solidAt(n, zP) > G.y + .5 && !(G.fx.giant && crush(n))) { G.lean = s * 1.2; G.x += s * .3; G.vx = s * 9; if (G.inv <= 0) stumble(s); return; }
+  G.lane = n; Snd.play('lane');
 }
 function crush(l) {                                       // великан сносит вагон
   const zP = G.z + PD; let hit = false; for (const o of G.obs) if (o.t === 'wagon' && o.l === l && !o.gone && zP > o.z - o.ramp - 1.5 && zP < o.z + o.len) { o.gone = hit = true; for (let i = 0; i < 3; i++) burst(l * LANE, .6 + i, PD + i * 2); }
@@ -1229,7 +1277,7 @@ function hurt(by) {
 
 /* ---------- частицы и надписи ---------- */
 const part = o => { if (G.parts.length < 140) G.parts.push(o); };
-const dust = n => { for (let i = 0; i < n; i++) part({ k: 'dust', x: G.x + R(.6, -.6), y: G.y + .1, d: PD - .1, vx: R(2, -2), vy: R(1.6, .3), vd: -2, l: .5, m: .5, r: R(.3, .14) }); };
+const dust = n => { for (let i = 0; i < n; i++) { const s = i % 2 ? 1 : -1; part({ k: 'dust', x: G.x + s * R(.55, .3), y: G.y + .08, d: PD + .15, vx: s * R(3.4, 1.2), vy: R(1.3, .3), vd: -1.2, l: .36, m: .36, r: R(.17, .08) }); } };
 const stars = n => { for (let i = 0; i < n; i++) part({ k: 'star', x: G.x, y: G.y + 1, d: PD - .3, vx: R(7, -7), vy: R(8, 1), vd: R(3, -1), g: 14, l: .8, m: .8, r: R(.24, .12), a: R(6) }); };
 const bubbles = () => { for (let i = 0; i < 22; i++) part({ k: 'bub', x: G.x + R(1, -1), y: G.y + R(2), d: PD - .3, vx: R(5, -5), vy: R(6, 0), vd: 0, l: .9, m: .9, r: R(.26, .1) }); };
 const burst = (x, y, d) => { for (let i = 0; i < 9; i++) part({ k: 'scrap', x, y, d, vx: R(8, -8), vy: R(10, 3), vd: R(4, -2), g: 24, l: .9, m: .9, r: R(.42, .18), a: R(6), col: pick(BOXC) }); };
@@ -1269,14 +1317,17 @@ function update(dt) {
   const dz = G.speed * dt; G.z += dz; G.dist += dz; G.clean += dz; st.dist += dz; st.clean = max(st.clean, G.clean); st.best = max(st.best, G.dist); if ((G.achT = (G.achT || 0) - dt) < 0) { G.achT = .6; checkAch(); } V.lift0 = lerp(V.lift0, G.boss ? 4 : 0, 1 - Math.exp(-dt * 3)); const zP = G.z + PD; G.inv = max(0, G.inv - dt); G.want = max(0, (G.want || 0) - dt); G.thr = max(0, G.thr - dt);
   V.curve = lerp(V.curve, sin(G.dist / 170) * .0009, dt);
   // герой
-  const tx = G.lane * LANE; G.x += clamp(tx - G.x, -1, 1) * min(1, dt * 15) + clamp(tx - G.x, -dt * 5, dt * 5); if (abs(tx - G.x) < .02) G.x = tx; G.lean = lerp(G.lean, clamp((tx - G.x) * .8, -1, 1), 1 - Math.exp(-dt * 12));
-  G.ph += dt * (9 + G.speed * .36); G.sq = lerp(G.sq, 0, 1 - Math.exp(-dt * 11)); G.roll = max(0, G.roll - dt); G.big = lerp(G.big, G.fx.giant ? 1.75 : 1, 1 - Math.exp(-dt * 7)); G.hov = lerp(G.hov, G.fx.board ? 1 : 0, 1 - Math.exp(-dt * 8));
+  const tx = G.lane * LANE; { const w = 34, d = G.x - tx, q = (G.vx + w * d) * dt, e = Math.exp(-w * dt); G.x = tx + (d + q) * e; G.vx = (G.vx - w * q) * e; if (abs(tx - G.x) < .004 && abs(G.vx) < .05) { G.x = tx; G.vx = 0; } }   // разгон и мягкая остановка в полосе
+  G.lean = lerp(G.lean, clamp(G.vx * .046, -1, 1), 1 - Math.exp(-dt * 16));
+  G.ph += dt * (10.4 + G.speed * .27) * (G.air ? .3 : 1); G.sqv += (-430 * G.sq - 21 * G.sqv) * dt; G.sq += G.sqv * dt; if (!(G.dive && G.air)) G.roll = max(0, G.roll - dt); G.big = lerp(G.big, G.fx.giant ? 1.75 : 1, 1 - Math.exp(-dt * 7)); G.hov = lerp(G.hov, G.fx.board ? 1 : 0, 1 - Math.exp(-dt * 8));
+  { const on = G.rotTo > G.rot + .001; G.tuck = clamp(G.tuck + dt * (G.roll > .05 || on ? 20 : -20), 0, 1);     // присел → кувырок → встал
+    if (on && G.tuck > .6) { G.rot = min(G.rotTo, G.rot + dt * max(G.roll > 0 ? (G.rotTo - G.rot) / max(G.roll - .05, dt) : 15, 9)); if (G.rot >= G.rotTo - .001) G.rot = G.rotTo = 0; } }
   let gr = solidAt(G.lane, zP); { const e = solidAt(slab(G.x), zP); if (e > gr && e <= G.y + .3) gr = e; }   // с крыши спрыгиваем, только когда сошли с неё целиком
  
   if (G.fx.rocket) { G.y = lerp(G.y, 5.4, 1 - Math.exp(-dt * 5)); G.vy = 0; G.air = true; part({ k: 'dust', x: G.x + R(.2, -.2), y: G.y + .1, d: PD, vx: 0, vy: -3, vd: -4, l: .5, m: .5, r: .25 }); }
-  else if (G.air) { G.vy -= G.hero.g * dt * (G.dive ? 1.3 : 1); G.y += G.vy * dt; if (G.y <= gr && G.vy <= 0) { G.y = gr; G.air = false; G.dj = false; G.dive = false; G.vy = 0; G.sq = 1; Snd.play('land'); dust(5); if (G.want > 0) act.up(); } }
+  else if (G.air) { G.vy -= G.hero.g * dt * (G.dive ? 2 : G.vy > 3.5 ? 1.01 : G.vy > -3 ? .78 : 1.34); G.y += G.vy * dt; if (G.y <= gr && G.vy <= 0) { G.y = gr; G.air = false; G.dj = false; G.dive = false; G.sqv = clamp(-G.vy * 1.5, 6, 26); G.vy = 0; G.ph = G.side > 0 ? .1 : PI + .1; Snd.play('land'); dust(4); if (G.want > 0) act.up(); } }
   else { if (gr < G.y - .3) { G.air = true; G.vy = 0; } else G.y = gr; }
-  V.y = lerp(V.y, V.base + G.y * .72, 1 - Math.exp(-dt * 7)); V.x = G.x * .72; V.z = G.z;
+  { const up = max(0, G.y - gr), h = G.fx.rocket ? G.y * .72 : min(G.y, gr) * .72 + min(up, 2.2) * .34 + max(0, up - 2.2) * .72; V.y = lerp(V.y, V.base + h, 1 - Math.exp(-dt * 7)); } V.x = G.x * .72; V.z = G.z;   // камера держит землю, прыгает герой
   // бонусы
   for (const k in G.fx) { G.fx[k] -= dt; if (G.fx[k] <= 0) { delete G.fx[k]; if (k === 'rocket') { G.inv = max(G.inv, 2); G.vy = 0; } if (k === 'giant') G.inv = max(G.inv, 1.8); } }
   // порождение
@@ -1294,7 +1345,7 @@ function update(dt) {
     if (o.t === 'ev') { if (dd < 0) { o.gone = 1; st.events++; say(...EVENTS[o.k], 1.8); Snd.play('bell'); if (o.k === 'night') G.night = 10; if (o.k === 'rush') { G.rush = 9; fxOn('dbl', 9); } } continue; }
     if (o.t === 'cart') o.x = cartX(o);
     if (o.t === 'wagon' && G.fx.giant && !G.fx.rocket && o.l === G.lane && G.y < WH - .45 && dd - o.ramp < .9 && dd + o.len > 0) { o.gone = 1; for (let i = 0; i < 4; i++) burst(o.l * LANE, .5 + i * .7, PD + i * 2); smash(o.l, 5); continue; }
-    if (o.t === 'wagon') { if (!o.ramp && o.l === G.lane && dd < .35 + dz && dd > -1.5 && !o.met) { o.met = true; if (G.y < WH - (o.soft ? 1.3 : .45) && !G.fx.rocket) { hurt('wagon'); if (!G.dead) { G.y = max(G.y, WH - .1); G.vy = 11; G.air = true; G.roll = .5; } } } continue; }
+    if (o.t === 'wagon') { if (!o.ramp && o.l === G.lane && dd < .35 + dz && dd > -1.5 && !o.met) { o.met = true; if (G.y < WH - (o.soft ? 1.3 : .45) && !G.fx.rocket) { hurt('wagon'); if (!G.dead) { G.y = max(G.y, WH - .1); G.vy = 11; G.air = true; tumbleGo(.5); } } } continue; }
     if (o.t === 'pow' || o.t === 'parcel' || o.t === 'let') { if (abs(dd) < .9 && abs(o.l * LANE - G.x) < 1.1 && abs(o.y - G.y - .7) < 1.7) { o.gone = 1; if (o.t === 'parcel') { G.shots.push({ t: 0, x: G.x, y: G.y + 1.6 }); G.thr = .3; Snd.play('throw'); } else if (o.t === 'let') letter(); else take(o.k); } continue; }
     const w = DUR[o.t === 'proj' ? o.k : KIND[o.t] || o.t], kind = o.t === 'proj' ? o.k : KIND[o.t] || o.t;
     if (abs(dd) < w && abs(o.l * LANE - G.x) < 1.15 && !G.fx.rocket) {
@@ -1319,7 +1370,7 @@ function take(k) {
   if (k === 'paid') return paid();
   if (k === 'gift') { if (Math.random() < .45) { const n = 15 + Math.floor(R(26)); G.coins += n; say(`+${n} марок`, 'Вот так сюрприз!', 1.2); stars(12); } else { const q = draw('gift'); take(q); say(POWER[q].name, 'Вот так сюрприз!', 1.2); } return; }
   if (k === 'giant' && G.fx.rocket) k = 'dbl';
-  fxOn(k, POWER[k].time * (G.hero.perk === 'long' ? 1.5 : 1)); if (k === 'rocket') { G.flyRow = 0; G.roll = 0; delete G.fx.giant; }
+  fxOn(k, POWER[k].time * (G.hero.perk === 'long' ? 1.5 : 1)); if (k === 'rocket') { G.flyRow = 0; G.roll = G.rot = G.rotTo = 0; delete G.fx.giant; }
 }
 function paid() {                                          // всё впереди превращается в марки
   const zP = G.z + PD, L = G.obs; G.shake = .7; pop('ОПЛАЧЕНО!', G.x, G.y + 3.3, '#c2392b'); Snd.play('bosshit'); G.tele = [];
@@ -1371,7 +1422,7 @@ function drawHero() {
   if (G.inv > 0 && !G.dead && Math.floor(G.t * 14) % 2) return; pr(G.x, G.y, PD); const k = ss / 100 * .9 * G.big; c.save(); c.translate(sx, sy); c.scale(k, k);
   if (G.hov > .02 && !G.dead) { const y = -(72 + sin(G.t * 6) * 6) * G.hov; c.save(); c.translate(0, y + 12); c.rotate(G.lean * .18); for (const s of [-1, 0, 1]) line(c, [s * 44, 16, s * 44 + sin(f * 30 + s) * 6, 30 + abs(sin(f * 22 + s)) * 24], 6, 'rgba(255,245,215,.85)'); rr(c, -76, -8, 152, 13, 4, '#edbd7c', 5); for (const x of [-68, -13, 42]) rr(c, x, 4, 26, 13, 2, '#8d5a2b', 4.5); rr(c, -76, 16, 152, 11, 4, '#d9a05b', 5); c.restore(); c.translate(0, y); }
   if (G.dead) { c.translate(0, -60); c.rotate(min(G.dead * 5, PI * 2)); c.translate(0, 60); if (G.dead > .95) { c.rotate(0); c.scale(1.35, .5); } drawFront(c, G.hero.id, f, { mood: 'ko' }); }
-  else drawRunner(c, G.hero.id, { mode: G.fx.rocket ? 'fly' : G.hov > .5 && !G.air && G.roll <= 0 ? 'ride' : G.roll > 0 && !(G.air && G.vy > 2) ? 'roll' : G.air ? 'jump' : 'run', ph: G.ph, vy: G.vy, lean: G.lean, sq: G.sq, t: f, roll: 1 - G.roll / G.rollD, throw: G.thr > 0, spring: !!G.fx.spring });
+  else drawRunner(c, G.hero.id, { mode: G.fx.rocket ? 'fly' : G.rotTo > 0 && G.tuck > .6 ? 'roll' : G.rotTo > 0 ? 'tuck' : G.hov > .5 && !G.air ? 'ride' : G.air ? 'jump' : 'run', ph: G.ph, vy: G.vy, lean: G.lean, sq: G.sq, t: f, now: G.t, mem: G.pose, side: G.side, rot: G.rot, throw: G.thr > 0, spring: !!G.fx.spring });
   if (G.fx.rocket) { c.save(); c.translate(0, -78); c.scale(1.25, 1.25); POWER.rocket.art(c); c.restore(); }
   if (G.fx.shield) { c.globalAlpha = .2; ell(c, 0, -82, 104, 116, '#c9ecee', 5); c.globalAlpha = .9; for (let i = 0; i < 10; i++) { const a = i / 10 * TAU + G.t; ell(c, cos(a) * 98, -82 + sin(a) * 110, 11, 11, '#dff5f5', 3.5); } c.globalAlpha = 1; }
   if (G.fx.magnet) { const a = G.t * 3; c.save(); c.translate(cos(a) * 90, -110 + sin(a) * 20); c.scale(.55, .55); POWER.magnet.art(c); c.restore(); }
@@ -1506,7 +1557,7 @@ const now = () => { const d = new Date(); return new Date(d.getFullYear(), d.get
 const season = () => { const d = now(), m = d.getMonth(); return m === 11 || m === 0 && d.getDate() < 15; };
 function menu() { V.ny = season(); document.body.classList.remove('ny'); if (G.hero) vil = V.ny && Math.random() < .5 ? ['snowman', 'fir'] : [pick(['stapler', 'seal', 'cutter']), pick(['tape', 'scissors', 'glue'])]; G.mode = 'menu'; Snd.song('menu'); show('menu'); menuInfo(); checkAch(); const d = now(), left = Math.round((new Date(d.getFullYear() + 1, 0, 1, 12) - d) / 864e5); $('nyS').textContent = d.getMonth() === 11 ? (left === 1 ? 'уже завтра!' : `через ${left} ${pl(left, 'день', 'дня', 'дней')}`) : season() ? 'с праздником!' : 'режим'; Promise.resolve(HOST?.loading).then(() => setTimeout(() => { if (dayLeft() && G.mode === 'menu' && !document.querySelector('.veil:not([hidden])')) daily(); }, 500)); }
 const pl = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 11 || n % 100 > 14) ? b : c;
-function menuInfo() { const h = HEROES[sel], own = save.own.includes(h.id); $('hname').textContent = h.name; $('hline').textContent = h.line; $('hnum').textContent = `${sel + 1} из ${HEROES.length} · версия 7`; $('bank').textContent = save.bank; $('best').textContent = save.best; const b = $('bGo'); b.textContent = own ? 'Бежать!' : h.lock ? 'Приз за босса' : save.bank >= h.price ? `Нанять за ${h.price}` : `Нужно ${h.price}`; b.disabled = !own && (!!h.lock || save.bank < h.price); $('bNy').disabled = !own && !h.lock; $('dotD').hidden = !dayLeft(); }
+function menuInfo() { const h = HEROES[sel], own = save.own.includes(h.id); $('hname').textContent = h.name; $('hline').textContent = h.line; $('hnum').textContent = `${sel + 1} из ${HEROES.length} · версия 8`; $('bank').textContent = save.bank; $('best').textContent = save.best; const b = $('bGo'); b.textContent = own ? 'Бежать!' : h.lock ? 'Приз за босса' : save.bank >= h.price ? `Нанять за ${h.price}` : `Нужно ${h.price}`; b.disabled = !own && (!!h.lock || save.bank < h.price); $('bNy').disabled = !own && !h.lock; $('dotD').hidden = !dayLeft(); }
 function turn(s) { sel = (sel + s + HEROES.length) % HEROES.length; if (save.own.includes(HEROES[sel].id)) { save.hero = HEROES[sel].id; store(); } menuInfo(); Snd.play('lane'); }
 function go(ny) { let h = HEROES[sel]; Snd.init(); if (ny && !save.own.includes(h.id)) { sel = max(0, HEROES.findIndex(q => q.id === save.hero)); h = HEROES[sel]; } if (!save.own.includes(h.id)) { if (h.lock || save.bank < h.price) return; save.bank -= h.price; save.own.push(h.id); save.hero = h.id; store(); menuInfo(); Snd.play('win'); checkAch(); return; } reset(!!ny); }
 function pause(p) { if (p && G.mode === 'run' && !G.dead) { G.mode = 'pause'; show('hud', 'pause'); Snd.pause(true); $('bRes').focus({ preventScroll: true }); } else if (!p && G.mode === 'pause') { G.mode = 'run'; show('hud'); $('boss').hidden = !G.boss; Snd.pause(false); last = 0; } }
